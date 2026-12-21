@@ -2,11 +2,12 @@ package com.apimocktle.exporter.yapi
 
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.ui.Messages
-import com.apimocktle.core.threading.read
+import com.intellij.openapi.ui.ComboBox
+import com.intellij.openapi.ui.DialogWrapper
 import com.apimocktle.core.threading.swing
 import com.apimocktle.exporter.ApiExporter
 import com.apimocktle.exporter.model.*
+import com.apimocktle.exporter.yapi.model.YapiProjectInfo
 import com.apimocktle.i18n.ApiMocktleBundle
 import com.apimocktle.psi.helper.ApiMetadataResolver
 import com.apimocktle.psi.helper.UnifiedDocHelper
@@ -14,10 +15,8 @@ import com.apimocktle.rule.RuleKeys
 import com.apimocktle.rule.engine.RuleEngine
 import com.apimocktle.settings.SettingBinder
 import com.apimocktle.settings.YapiExportMode
-import com.apimocktle.util.ide.ModuleHelper
 import com.apimocktle.util.markdown.MarkdownRender
-import com.intellij.openapi.ui.ComboBox
-import com.intellij.openapi.ui.DialogWrapper
+import com.intellij.openapi.ui.Messages
 import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JList
@@ -28,7 +27,12 @@ import java.awt.Component
 import javax.swing.DefaultComboBoxModel
 
 @Service(Service.Level.PROJECT)
-class YapiExporter(private val project: Project) : ApiExporter {
+class YapiExporter internal constructor(
+    private val project: Project,
+    private val clientProvider: YapiApiClientProvider
+) : ApiExporter {
+
+    constructor(project: Project) : this(project, DefaultYapiApiClientProvider(project))
 
     override val format: ExportFormat = ExportFormat.YAPI
 
@@ -41,7 +45,6 @@ class YapiExporter(private val project: Project) : ApiExporter {
     }
 
     override suspend fun export(context: ExportContext): ExportResult {
-        val clientProvider = DefaultYapiApiClientProvider(project)
         val initResult = runCatching { clientProvider.init() }
         if (initResult.isFailure) {
             return ExportResult.Error(initResult.exceptionOrNull()?.message ?: ApiMocktleBundle.message("error.export.failed"))
@@ -52,7 +55,6 @@ class YapiExporter(private val project: Project) : ApiExporter {
 
         val serverUrl = clientProvider.serverUrl
         val usingDefaultServer = serverUrl == DefaultYapiSettingsHelper.DEFAULT_YAPI_SERVER_URL
-        val settings = settingBinder.read()
         val engine = RuleEngine.getInstance(project)
         engine.evaluate(RuleKeys.YAPI_EXPORT_BEFORE)
 
@@ -71,6 +73,23 @@ class YapiExporter(private val project: Project) : ApiExporter {
             ?: return ExportResult.Error(ApiMocktleBundle.message("error.yapi.noProjectSelected"))
 
         val projectClient = clientProvider.getClient(selectedProjectId)
+        return exportToProject(context, projectClient, serverUrl, selectedProjectId, usingDefaultServer)
+    }
+
+    /**
+     * Exports [context]'s endpoints into [selectedProjectId]. Split from [export]
+     * so the upload loop can be exercised with an in-memory client in tests
+     * without the project-selection dialog.
+     */
+    internal suspend fun exportToProject(
+        context: ExportContext,
+        projectClient: YapiApiClient,
+        serverUrl: String,
+        selectedProjectId: String,
+        usingDefaultServer: Boolean
+    ): ExportResult {
+        val settings = settingBinder.read()
+        val engine = RuleEngine.getInstance(project)
         val mockRules = MockRuleLoader.getInstance(project).getMockRules()
         val formatter = YapiFormatter(
             reqBodyJson5 = settings.yapiReqBodyJson5,
@@ -96,23 +115,42 @@ class YapiExporter(private val project: Project) : ApiExporter {
 
         val updateConfirmation = DefaultUpdateConfirmation(project, exportMode, projectClient)
 
-        for (endpoint in context.endpointsToExport) {
+        // Group endpoints as 模块 → 类（@Api(tags)/@Tag 显示名）→ 方法. The Maven
+        // module name and package-derived feature module are resolved once per
+        // endpoint before the loop; the category menu is loaded once as well.
+        val allEndpoints = context.endpointsToExport
+        val packages = allEndpoints.map { ExportGrouping.packageOf(it.className) }
+        val sharedPrefix = ExportGrouping.sharedPackagePrefix(packages)
+        // The scanner already resolved these for the dashboard; only endpoints
+        // that bypassed it (tests, older cached objects) need the fallback.
+        val projectModules = allEndpoints.map { endpoint ->
+            endpoint.projectModule?.trim()?.takeIf { it.isNotEmpty() }
+                ?: EndpointGroupingEnricher.projectModuleOf(endpoint)
+        }
+        val multiModule = ExportGrouping.isMultiModule(projectModules)
+        val cartsResult = projectClient.listCarts()
+        val cartList = cartsResult.getOrNull()
+            ?: return ExportResult.Error(cartsResult.errorMessage() ?: ApiMocktleBundle.message("error.yapi.cartListFailed"))
+        val folderResolver = YapiFolderResolver(projectClient, cartList.items, cartList.hierarchical)
+
+        for ((index, endpoint) in allEndpoints.withIndex()) {
             indicator?.checkCanceled()
             indicator?.text = endpoint.name ?: endpoint.path
             indicator?.fraction = processedCount.toDouble() / totalEndpoints
 
             try {
-                val folderName = endpoint.folder ?: "anonymous"
-                val cartResult = projectClient.findOrCreateCart(folderName)
-                val catId = cartResult.getOrNull()
-                if (catId == null) {
-                    failCount++
-                    errors.add(ApiMocktleBundle.message("error.export.endpointDetail", endpoint.name ?: endpoint.path,
-                        cartResult.errorMessage() ?: ApiMocktleBundle.message("error.yapi.cartUnresolved", folderName)))
-                    processedCount++
-                    continue
-                }
-
+                val packageModule = ExportGrouping.packageModule(packages[index], sharedPrefix)
+                val displayTag = endpoint.classTag?.takeIf { it.isNotBlank() }
+                    ?: endpoint.sourceClass?.let {
+                        runCatching { metadataResolver.resolveClassTag(it) }.getOrNull()
+                    }
+                val target = ExportGrouping.target(
+                    projectModule = projectModules[index],
+                    packageModule = packageModule,
+                    multiModule = multiModule,
+                    displayName = displayTag,
+                    qualifiedClassName = endpoint.className
+                )
                 val yapiDoc = formatter.formatWithMock(endpoint)
                 val psiElement = endpoint.sourceMethod ?: endpoint.sourceClass
 
@@ -123,7 +161,22 @@ class YapiExporter(private val project: Project) : ApiExporter {
                     }
                 }
 
-                val result = projectClient.uploadApi(yapiDoc, catId, updateConfirmation)
+                val outcome = NestedYapiUploader.upload(
+                    client = projectClient,
+                    resolver = folderResolver,
+                    target = target,
+                    doc = yapiDoc,
+                    confirmation = updateConfirmation
+                )
+                val catId = outcome.catId
+                if (catId == null) {
+                    failCount++
+                    errors.add(ApiMocktleBundle.message("error.export.endpointDetail", endpoint.name ?: endpoint.path,
+                        outcome.response.errorMessage() ?: ApiMocktleBundle.message("error.yapi.cartUnresolved", target.display)))
+                    processedCount++
+                    continue
+                }
+                val result = outcome.response
 
                 psiElement?.let {
                     engine.evaluate(RuleKeys.YAPI_SAVE_AFTER, it) { ctx ->
@@ -136,7 +189,7 @@ class YapiExporter(private val project: Project) : ApiExporter {
                 if (result.isSuccess) {
                     successCount++
                     if (catId !in exportedCarts) {
-                        exportedCarts[folderName] = YapiUrls.cartUrl(serverUrl, selectedProjectId, catId)
+                        exportedCarts[target.display] = YapiUrls.cartUrl(serverUrl, selectedProjectId, catId)
                     }
                 } else {
                     failCount++
@@ -175,15 +228,15 @@ class YapiExporter(private val project: Project) : ApiExporter {
      * Shows a combo box dialog for project selection.
      * Supports keyboard search filtering.
      */
-    private suspend fun selectProject(projects: List<com.apimocktle.exporter.yapi.model.YapiProjectInfo>): String? {
+    private suspend fun selectProject(projects: List<YapiProjectInfo>): String? {
         return swing {
-            var selected: com.apimocktle.exporter.yapi.model.YapiProjectInfo? = null
+            var selected: YapiProjectInfo? = null
             val comboBox = ComboBox(DefaultComboBoxModel(projects.toTypedArray())).apply {
-                renderer = object : ListCellRenderer<com.apimocktle.exporter.yapi.model.YapiProjectInfo> {
+                renderer = object : ListCellRenderer<YapiProjectInfo> {
                     private val label = JLabel()
                     override fun getListCellRendererComponent(
-                        list: JList<out com.apimocktle.exporter.yapi.model.YapiProjectInfo>?,
-                        value: com.apimocktle.exporter.yapi.model.YapiProjectInfo,
+                        list: JList<out YapiProjectInfo>?,
+                        value: YapiProjectInfo,
                         index: Int,
                         isSelected: Boolean,
                         cellHasFocus: Boolean
@@ -211,7 +264,7 @@ class YapiExporter(private val project: Project) : ApiExporter {
                 }
             }
             if (dialog.showAndGet()) {
-                selected = comboBox.selectedItem as? com.apimocktle.exporter.yapi.model.YapiProjectInfo
+                selected = comboBox.selectedItem as? YapiProjectInfo
             }
             selected?.id
         }

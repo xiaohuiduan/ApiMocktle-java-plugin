@@ -73,7 +73,7 @@ class FeignClassExporter(
         val className = read {
             psiClass.qualifiedName ?: psiClass.name ?: "Unknown"
         }
-        LOG.info("before parse class:$className")
+        LOG.debug("before parse class:$className")
 
         withContext(IdeDispatchers.Background) {
             engine.evaluate(RuleKeys.API_CLASS_PARSE_BEFORE, psiClass)
@@ -93,7 +93,7 @@ class FeignClassExporter(
         } finally {
             engine.evaluate(RuleKeys.API_CLASS_PARSE_AFTER, psiClass)
         }
-        LOG.info("after parse class:$className")
+        LOG.debug("after parse class:$className")
         return endpoints
     }
 
@@ -106,7 +106,7 @@ class FeignClassExporter(
         val methodKey = read {
             "${psiClass.qualifiedName ?: psiClass.name}#${method.name}"
         }
-        LOG.info("before parse method:$methodKey")
+        LOG.debug("before parse method:$methodKey")
 
         engine.evaluate(RuleKeys.API_METHOD_PARSE_BEFORE, method)
 
@@ -114,7 +114,7 @@ class FeignClassExporter(
             val requestLine = nativeParser.parseRequestLine(method)
             if (requestLine != null) {
                 val endpoint = buildFromNativeFeign(basePath, psiClass, resolvedMethod, requestLine)
-                LOG.info("after parse method:$methodKey")
+                LOG.debug("after parse method:$methodKey")
                 return listOf(endpoint).also {
                     engine.evaluate(RuleKeys.EXPORT_AFTER, method) { ctx ->
                         ctx.setExt("api", endpoint)
@@ -124,7 +124,7 @@ class FeignClassExporter(
 
             val mappings = springMappingResolver.resolve(resolvedMethod)
             if (mappings.isEmpty()) {
-                LOG.info("after parse method:$methodKey")
+                LOG.debug("after parse method:$methodKey")
                 return emptyList()
             }
 
@@ -143,7 +143,7 @@ class FeignClassExporter(
                 val additionalHeaders = metadataResolver.resolveAdditionalHeaders(method)
                 val additionalResponseHeaders = metadataResolver.resolveAdditionalResponseHeaders(method)
 
-                LOG.info("after parse method:$methodKey")
+                LOG.debug("after parse method:$methodKey")
 
                 // Filter mappings by path.multi strategy before building endpoints
                 val pathSelector = metadataResolver.resolvePathMulti(method)
@@ -315,7 +315,7 @@ class FeignClassExporter(
             if (binding == ParameterBinding.Body) continue
 
             val paramName = p.name ?: "param"
-            LOG.info("before parse param:$paramName")
+            LOG.debug("before parse param:$paramName")
 
             val name = metadataResolver.resolveParamName(p, paramName)
             val required = metadataResolver.isParamRequired(p)
@@ -331,7 +331,7 @@ class FeignClassExporter(
                     description = doc
                 )
             )
-            LOG.info("after parse param:$paramName")
+            LOG.debug("after parse param:$paramName")
         }
         return result
     }

@@ -140,9 +140,9 @@ class DefaultPsiClassHelper(private val project: Project) : PsiClassHelper {
 
         // Apply json.rule.convert uniformly to all ResolvedType instances
         val qualifiedName = resolvedType.qualifiedName()
-        LOG.info("buildObjectModel(resolvedType): evaluating json.rule.convert for: $qualifiedName")
+        LOG.debug("buildObjectModel(resolvedType): evaluating json.rule.convert for: $qualifiedName")
         val converted = engine.evaluate(RuleKeys.JSON_RULE_CONVERT, resolvedType, resolvedType.contextElement())
-        LOG.info("buildObjectModel(resolvedType): json.rule.convert result for '$qualifiedName': ${converted ?: "(null)"}")
+        LOG.debug("buildObjectModel(resolvedType): json.rule.convert result for '$qualifiedName': ${converted ?: "(null)"}")
 
         if (!converted.isNullOrBlank()) {
             val genericContext = if (resolvedType is ResolvedType.ClassType) {
@@ -167,7 +167,9 @@ class DefaultPsiClassHelper(private val project: Project) : PsiClassHelper {
                 genericContext = genericContext,
                 elementCounter = elementCounter
             )
-            LOG.info("buildObjectModel(resolvedType): converted '$qualifiedName' → '$converted' → model: $result")
+            if (LOG.isDebugEnabled) {
+                LOG.debug("buildObjectModel(resolvedType): converted '$qualifiedName' → '$converted' → model: $result")
+            }
             if (result != null) return result
         }
 

@@ -74,7 +74,7 @@ class SpringMvcClassExporter(
         val className = read {
             psiClass.qualifiedName ?: psiClass.name ?: "Unknown"
         }
-        LOG.info("before parse class:$className")
+        LOG.debug("before parse class:$className")
 
         engine.evaluate(RuleKeys.API_CLASS_PARSE_BEFORE, psiClass)
 
@@ -89,7 +89,7 @@ class SpringMvcClassExporter(
         } finally {
             engine.evaluate(RuleKeys.API_CLASS_PARSE_AFTER, psiClass)
         }
-        LOG.info("after parse class:$className")
+        LOG.debug("after parse class:$className")
         return endpoints
     }
 
@@ -101,7 +101,7 @@ class SpringMvcClassExporter(
         val methodKey = read {
             "${psiClass.qualifiedName ?: psiClass.name}#${method.name}"
         }
-        LOG.info("before parse method:$methodKey")
+        LOG.debug("before parse method:$methodKey")
 
         withContext(IdeDispatchers.Background) {
             engine.evaluate(RuleKeys.API_METHOD_PARSE_BEFORE, resolvedMethod)
@@ -110,7 +110,7 @@ class SpringMvcClassExporter(
         try {
             val mappings = read { mappingResolver.resolve(resolvedMethod) }
             if (mappings.isEmpty()) {
-                LOG.info("after parse method:$methodKey")
+                LOG.debug("after parse method:$methodKey")
                 return emptyList()
             }
 
@@ -145,7 +145,7 @@ class SpringMvcClassExporter(
                 val pathSelector = metadataResolver.resolvePathMulti(method)
                 val selectedMappings = pathSelector.select(mappings) { it.path }
 
-                LOG.info("after parse method:$methodKey")
+                LOG.debug("after parse method:$methodKey")
 
                 endpoints = selectedMappings.map { mapping ->
                     val contentType = resolveContentType(method, mapping, body != null, params)
@@ -283,10 +283,10 @@ class SpringMvcClassExporter(
             if (binding == ParameterBinding.Body) continue
 
             val paramName = p.name
-            LOG.info("before parse param:$paramName")
+            LOG.debug("before parse param:$paramName")
 
             if (metadataResolver.isParamIgnored(p)) {
-                LOG.info("after parse param:$paramName")
+                LOG.debug("after parse param:$paramName")
                 continue
             }
 
@@ -321,7 +321,7 @@ class SpringMvcClassExporter(
             } finally {
                 engine.evaluate(RuleKeys.API_PARAM_PARSE_AFTER, p)
             }
-            LOG.info("after parse param:$paramName")
+            LOG.debug("after parse param:$paramName")
         }
         return result
     }
@@ -483,7 +483,7 @@ class SpringMvcClassExporter(
     private suspend fun buildResponseBody(
         resolvedMethod: ResolvedMethod
     ): ObjectModel? {
-        LOG.info("buildResponseBody: method=${resolvedMethod.psiMethod.name}, returnType=${resolvedMethod.returnType.qualifiedName()}")
+        LOG.debug("buildResponseBody: method=${resolvedMethod.psiMethod.name}, returnType=${resolvedMethod.returnType.qualifiedName()}")
         return endpointBuilder.buildResponseBody(
             method = resolvedMethod.psiMethod,
             resolvedReturnType = resolvedMethod.returnType

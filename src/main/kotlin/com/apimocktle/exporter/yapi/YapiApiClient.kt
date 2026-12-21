@@ -4,6 +4,7 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.apimocktle.exporter.yapi.model.YapiApiDoc
 import com.apimocktle.exporter.yapi.model.YapiCart
+import com.apimocktle.exporter.yapi.model.YapiCartList
 import com.apimocktle.exporter.yapi.model.YapiProjectInfo
 import com.apimocktle.exporter.yapi.model.YapiResponse
 
@@ -25,14 +26,14 @@ interface YapiApiClient {
 
     // region Carts (categories)
 
-    /** Lists all categories (carts) in the project. */
-    suspend fun listCarts(): YapiResponse<List<YapiCart>>
+    /**
+     * Lists all categories (carts) in the project. `hierarchical` tells whether
+     * the server returned `parentId` (nested folders supported) or not.
+     */
+    suspend fun listCarts(): YapiResponse<YapiCartList>
 
-    /** Creates a new category (cart) in the project. */
-    suspend fun createCart(name: String, desc: String = ""): YapiResponse<YapiCart>
-
-    /** Finds an existing cart by name, or creates one if it doesn't exist. Returns the cart ID string. */
-    suspend fun findOrCreateCart(name: String, desc: String = ""): YapiResponse<String>
+    /** Creates a new category (cart) in the project, optionally under [parentId]. */
+    suspend fun createCart(name: String, desc: String = "", parentId: String? = null): YapiResponse<YapiCart>
 
     // endregion
 
@@ -68,12 +69,6 @@ interface YapiApiClient {
     // region API upload
 
     /**
-     * Uploads an API document to YAPI.
-     * Checks for an existing API with the same path+method and updates it in-place if found.
-     */
-    suspend fun uploadApi(doc: YapiApiDoc, catId: String): YapiResponse<Unit>
-
-    /**
      * Uploads an API document to YAPI with update confirmation support.
      *
      * Before uploading, calls [updateConfirmation.confirm] to determine whether to proceed.
@@ -84,6 +79,16 @@ interface YapiApiClient {
         catId: String,
         updateConfirmation: UpdateConfirmation
     ): YapiResponse<Unit>
+
+    /**
+     * Uploads an API document to YAPI with an explicit existing record id.
+     *
+     * Used when migrating an interface from the old flat category to the new
+     * class folder: passing the legacy record id tells ApiMocktle to move it to
+     * [catId] instead of creating a second record or keeping the old parent.
+     * `existingId == null` creates a new record without looking one up.
+     */
+    suspend fun uploadApi(doc: YapiApiDoc, catId: String, existingId: String?): YapiResponse<Unit>
 
     // endregion
 }

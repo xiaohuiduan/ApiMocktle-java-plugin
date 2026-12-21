@@ -29,7 +29,11 @@ data class ApiEndpoint(
     val sourceMethod: com.intellij.psi.PsiMethod? = null,
     val className: String? = null,
     val classDescription: String? = null,
-    val metadata: ApiMetadata
+    val metadata: ApiMetadata,
+    /** Maven module label (artifactId, else IDE module name) of the source class. */
+    val projectModule: String? = null,
+    /** Class-level display name: `@Api(tags = "…")` / `@Tag(name = "…")`, null when absent. */
+    val classTag: String? = null
 ) {
     fun setParam(name: String?, defaultValue: String?, required: Boolean, desc: String?) {
         val meta = metadata as? HttpMetadata ?: return

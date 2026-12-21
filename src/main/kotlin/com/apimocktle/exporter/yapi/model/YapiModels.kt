@@ -128,8 +128,23 @@ data class YapiProjectInfo(
  *
  * @property id The cart ID
  * @property name The cart name
+ * @property parentId The parent folder id; null for a root folder (ApiMocktle extension)
  */
-data class YapiCart(val id: String, val name: String)
+data class YapiCart(val id: String, val name: String, val parentId: String? = null)
+
+/**
+ * The category menu as the server returned it.
+ *
+ * @property items All folders, flat, each carrying its [YapiCart.parentId]
+ * @property hierarchical True when the server returns `parentId` on at least one
+ *   item — i.e. it speaks ApiMocktle's nested-folder extension. A plain YApi
+ *   server answers `{_id, name}` only, and the exporter then keeps the old flat
+ *   class-name categories.
+ */
+data class YapiCartList(
+    val items: List<YapiCart> = emptyList(),
+    val hierarchical: Boolean = false
+)
 
 /**
  * Generic response wrapper for all YAPI API calls.

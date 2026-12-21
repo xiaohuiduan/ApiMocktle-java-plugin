@@ -179,33 +179,26 @@ class DefaultYapiApiClientTest {
 
         val result = client.listCarts()
         assertTrue(result.isSuccess)
-        assertEquals(1, result.getOrNull()!!.size)
-        assertEquals("Fork Cart", result.getOrNull()!![0].name)
+        val carts = result.getOrNull()!!.items
+        assertEquals(1, carts.size)
+        assertEquals("Fork Cart", carts[0].name)
     }
 
     @Test
     fun `uploadApi succeeds with fork-format responses`() = runBlocking {
-        val emptyList = JsonObject().apply { add("list", JsonArray()) }
-        whenever(httpClient.execute(argThat { url.contains("/api/interface/list_cat") }))
-            .thenReturn(mockResponse(forkSuccessJson(emptyList)))
-
         whenever(httpClient.execute(argThat { url.contains("/api/interface/save") }))
             .thenReturn(mockResponse(forkSuccessJson(JsonObject())))
 
-        val result = client.uploadApi(testDoc(), "cat1")
+        val result = client.uploadApi(testDoc(), "cat1", existingId = null)
         assertTrue(result.isSuccess)
     }
 
     @Test
     fun `uploadApi fails when fork server returns error code`() = runBlocking {
-        val emptyList = JsonObject().apply { add("list", JsonArray()) }
-        whenever(httpClient.execute(argThat { url.contains("/api/interface/list_cat") }))
-            .thenReturn(mockResponse(forkSuccessJson(emptyList)))
-
         whenever(httpClient.execute(argThat { url.contains("/api/interface/save") }))
             .thenReturn(mockResponse(forkErrorJson(500, "save failed")))
 
-        val result = client.uploadApi(testDoc(), "cat1")
+        val result = client.uploadApi(testDoc(), "cat1", existingId = null)
         assertFalse(result.isSuccess)
         assertEquals("save failed", result.errorMessage())
     }
@@ -225,7 +218,7 @@ class DefaultYapiApiClientTest {
 
         val result = client.listCarts()
         assertTrue(result.isSuccess)
-        val carts = result.getOrNull()!!
+        val carts = result.getOrNull()!!.items
         assertEquals(2, carts.size)
         assertEquals("Cart A", carts[0].name)
         assertEquals("10", carts[0].id)
@@ -249,42 +242,6 @@ class DefaultYapiApiClientTest {
         assertTrue(result.isSuccess)
         assertEquals("New Cart", result.getOrNull()!!.name)
         assertEquals("99", result.getOrNull()!!.id)
-    }
-
-    // -------------------------------------------------------------------------
-    // findOrCreateCart
-    // -------------------------------------------------------------------------
-
-    @Test
-    fun `findOrCreateCart returns existing cart id without creating`() = runBlocking {
-        val cartsArray = JsonArray().apply { add(cartJson("55", "Existing")) }
-        whenever(httpClient.execute(argThat { url.contains("/api/interface/getCatMenu") }))
-            .thenReturn(mockResponse(successJson(cartsArray)))
-
-        val result = client.findOrCreateCart("Existing")
-        assertTrue(result.isSuccess)
-        assertEquals("55", result.getOrNull())
-        // add_cat should NOT be called
-        verify(httpClient, never()).execute(argThat { url.contains("/api/interface/add_cat") })
-        Unit
-    }
-
-    @Test
-    fun `findOrCreateCart creates cart when not found`() = runBlocking {
-        // listCarts returns empty
-        whenever(httpClient.execute(argThat { url.contains("/api/interface/getCatMenu") }))
-            .thenReturn(mockResponse(successJson(JsonArray())))
-
-        val newCartData = JsonObject().apply {
-            addProperty("_id", "88")
-            addProperty("name", "New")
-        }
-        whenever(httpClient.execute(argThat { url.contains("/api/interface/add_cat") }))
-            .thenReturn(mockResponse(successJson(newCartData)))
-
-        val result = client.findOrCreateCart("New")
-        assertTrue(result.isSuccess)
-        assertEquals("88", result.getOrNull())
     }
 
     // -------------------------------------------------------------------------
@@ -368,7 +325,7 @@ class DefaultYapiApiClientTest {
         // 行为变更（8c5fb55）：空配置不再假成功，而是先失败再发请求。
         // 旧断言 assertTrue(result.isSuccess) 已与该修复冲突，属于遗漏同步的陈旧测试。
         val c = DefaultYapiApiClient("", token, projectId, httpClient)
-        val result = c.uploadApi(testDoc(), "cat1")
+        val result = c.uploadApi(testDoc(), "cat1", existingId = null)
         assertFalse(
             "Blank serverUrl must not report success",
             result.isSuccess
@@ -381,56 +338,96 @@ class DefaultYapiApiClientTest {
     }
 
     @Test
-    fun `uploadApi creates new api when no duplicate exists`() = runBlocking {
-        // listApis returns empty — no duplicate
-        val emptyList = JsonObject().apply { add("list", JsonArray()) }
-        whenever(httpClient.execute(argThat { url.contains("/api/interface/list_cat") }))
-            .thenReturn(mockResponse(successJson(emptyList)))
-
-        whenever(httpClient.execute(argThat { url.contains("/api/interface/save") }))
-            .thenReturn(mockResponse(successJson(JsonObject())))
-
-        val result = client.uploadApi(testDoc("/api/users", "GET"), "cat1")
-        assertTrue(result.isSuccess)
-
-        // save should be called once, without an "id" field (new insert, not update)
-        val captor = argumentCaptor<HttpRequest>()
-        verify(httpClient, atLeastOnce()).execute(captor.capture())
-        val saveCall = captor.allValues.first { it.url.contains("/api/interface/save") }
-        assertFalse("Should not contain existing id", saveCall.body?.contains("\"id\":") == true)
-    }
-
-    @Test
-    fun `uploadApi updates existing api when duplicate found`() = runBlocking {
-        // listApis returns one matching api
-        val body = apiListJson(apiJson("existing-id", "/api/users", "GET"))
-        whenever(httpClient.execute(argThat { url.contains("/api/interface/list_cat") }))
-            .thenReturn(mockResponse(body))
-
-        whenever(httpClient.execute(argThat { url.contains("/api/interface/save") }))
-            .thenReturn(mockResponse(successJson(JsonObject())))
-
-        val result = client.uploadApi(testDoc("/api/users", "GET"), "cat1")
-        assertTrue(result.isSuccess)
-
-        // save body should contain the existing id
-        val captor = argumentCaptor<HttpRequest>()
-        verify(httpClient, atLeastOnce()).execute(captor.capture())
-        val saveCall = captor.allValues.first { it.url.contains("/api/interface/save") }
-        assertTrue("Should contain existing id", saveCall.body?.contains("existing-id") == true)
-    }
-
-    @Test
     fun `uploadApi returns failure when save endpoint returns error`() = runBlocking {
-        whenever(httpClient.execute(argThat { url.contains("/api/interface/list_cat") }))
-            .thenReturn(mockResponse(apiListJson()))
-
         whenever(httpClient.execute(argThat { url.contains("/api/interface/save") }))
             .thenReturn(mockResponse(errorJson(500, "save failed")))
 
-        val result = client.uploadApi(testDoc(), "cat1")
+        val result = client.uploadApi(testDoc(), "cat1", existingId = null)
         assertFalse(result.isSuccess)
         assertEquals("save failed", result.errorMessage())
+    }
+
+    // -------------------------------------------------------------------------
+    // Nested folders (ApiMocktle extension)
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `listCarts parses parentId and reports hierarchical server`() = runBlocking {
+        val cartsArray = JsonArray().apply {
+            add(JsonObject().apply {
+                addProperty("_id", "root")
+                addProperty("name", "默认分类")
+                add("parentId", com.google.gson.JsonNull.INSTANCE)
+            })
+            add(JsonObject().apply {
+                addProperty("_id", "pay")
+                addProperty("name", "pay")
+                addProperty("parentId", "root")
+            })
+            add(JsonObject().apply {
+                addProperty("_id", "cls")
+                addProperty("name", "微信支付回调V2")
+                addProperty("parentId", "pay")
+            })
+        }
+        whenever(httpClient.execute(argThat { url.contains("/api/interface/getCatMenu") }))
+            .thenReturn(mockResponse(successJson(cartsArray)))
+
+        val result = client.listCarts()
+        assertTrue(result.isSuccess)
+        val list = result.getOrNull()!!
+        assertTrue("parentId present → hierarchical", list.hierarchical)
+        assertNull(list.items[0].parentId)
+        assertEquals("root", list.items[1].parentId)
+        assertEquals("微信支付回调V2", list.items[2].name)
+        assertEquals("pay", list.items[2].parentId)
+    }
+
+    @Test
+    fun `listCarts reports a plain YApi server as flat`() = runBlocking {
+        val cartsArray = JsonArray().apply { add(cartJson("10", "Cart A")) }
+        whenever(httpClient.execute(argThat { url.contains("/api/interface/getCatMenu") }))
+            .thenReturn(mockResponse(successJson(cartsArray)))
+
+        val result = client.listCarts()
+        assertTrue(result.isSuccess)
+        assertFalse("no parentId → flat fallback", result.getOrNull()!!.hierarchical)
+    }
+
+    @Test
+    fun `createCart sends parent_id when creating a nested folder`() = runBlocking {
+        val data = JsonObject().apply {
+            addProperty("_id", "child")
+            addProperty("name", "微信支付回调V2")
+        }
+        whenever(httpClient.execute(argThat { url.contains("/api/interface/add_cat") }))
+            .thenReturn(mockResponse(successJson(data)))
+
+        val result = client.createCart("微信支付回调V2", "", "pay-id")
+        assertTrue(result.isSuccess)
+        assertEquals("pay-id", result.getOrNull()!!.parentId)
+
+        val captor = argumentCaptor<HttpRequest>()
+        verify(httpClient).execute(captor.capture())
+        val body = captor.firstValue.body ?: ""
+        assertTrue("body should carry parent_id: $body", body.contains("\"parent_id\":\"pay-id\""))
+    }
+
+    @Test
+    fun `uploadApi with explicit existing id moves the record`() = runBlocking {
+        whenever(httpClient.execute(argThat { url.contains("/api/interface/save") }))
+            .thenReturn(mockResponse(successJson(JsonObject())))
+
+        val result = client.uploadApi(testDoc("/api/users", "GET"), "new-cat", "legacy-id")
+        assertTrue(result.isSuccess)
+
+        val captor = argumentCaptor<HttpRequest>()
+        verify(httpClient).execute(captor.capture())
+        val saveCall = captor.firstValue
+        assertTrue(saveCall.body?.contains("\"id\":\"legacy-id\"") == true)
+        assertTrue(saveCall.body?.contains("\"catid\":\"new-cat\"") == true)
+        verify(httpClient, never()).execute(argThat { url.contains("/api/interface/list_cat") })
+        Unit
     }
 
     // -------------------------------------------------------------------------

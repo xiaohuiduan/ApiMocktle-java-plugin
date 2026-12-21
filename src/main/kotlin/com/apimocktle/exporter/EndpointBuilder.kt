@@ -83,11 +83,11 @@ class EndpointBuilder(private val project: Project) {
         resolvedReturnType: ResolvedType,
         modelBuilder: ResponseModelBuilder = DefaultResponseModelBuilder(project)
     ): ObjectModel? {
-        LOG.info("buildResponseBody: method=${method.name}, resolvedReturnType=${resolvedReturnType.qualifiedName()}")
+        LOG.debug("buildResponseBody: method=${method.name}, resolvedReturnType=${resolvedReturnType.qualifiedName()}")
 
         val returnTypeByRule = metadataResolver.resolveMethodReturn(method)
         if (!returnTypeByRule.isNullOrBlank()) {
-            LOG.info("buildResponseBody: method.return rule override: $returnTypeByRule")
+            LOG.debug("buildResponseBody: method.return rule override: $returnTypeByRule")
             val psiClass = JavaPsiFacade.getInstance(project)
                 .findClass(returnTypeByRule.trim(), GlobalSearchScope.allScope(project))
             if (psiClass != null) {
@@ -96,14 +96,16 @@ class EndpointBuilder(private val project: Project) {
         }
 
         if (resolvedReturnType is ResolvedType.PrimitiveType && resolvedReturnType.kind == PrimitiveKind.VOID) {
-            LOG.info("buildResponseBody: void return type, returning null")
+            LOG.debug("buildResponseBody: void return type, returning null")
             return null
         }
 
         val responseModel = runCatching {
             PsiClassHelper.getInstance(project).buildObjectModel(resolvedReturnType)
         }.getOrNull()
-        LOG.info("buildResponseBody: buildObjectModel result: $responseModel")
+        if (LOG.isDebugEnabled) {
+            LOG.debug("buildResponseBody: buildObjectModel result: $responseModel")
+        }
 
         if (responseModel == null) return null
         return applyReturnMain(method, responseModel)

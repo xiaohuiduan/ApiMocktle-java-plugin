@@ -40,6 +40,9 @@ class RegexParser : RuleParser {
 
     private val patternCache = ConcurrentHashMap<String, Pattern>()
 
+    /** Patterns already reported via WARN, so each broken pattern warns once instead of per element. */
+    private val warnedPatterns = ConcurrentHashMap<String, Boolean>()
+
     override fun canParse(expression: String): Boolean {
         return expression.startsWith(REGEX_PREFIX)
     }
@@ -69,10 +72,21 @@ class RegexParser : RuleParser {
         val pattern = expression.removePrefix(REGEX_PREFIX)
         if (pattern.isEmpty()) return null
 
-        return runCatching {
-            val compiledPattern = getOrCompilePattern(pattern)
-            val matcher = compiledPattern.matcher(text)
+        val compiledPattern = runCatching { getOrCompilePattern(pattern) }
+            .onFailure { e ->
+                // A malformed pattern in the user's rule config used to fail completely silently:
+                // every evaluation returned null with no signal anywhere, so the rule looked
+                // "not applicable" instead of "broken". Warn once per pattern so a typo is
+                // discoverable in idea.log without flooding it on every evaluation.
+                if (shouldWarnOnce(pattern)) {
+                    LOG.warn("RegexParser: invalid regex pattern '$pattern' is ignored: ${e.message}")
+                }
+            }
+            .getOrNull()
+            ?: return null
 
+        return runCatching {
+            val matcher = compiledPattern.matcher(text)
             if (matcher.find()) {
                 if (matcher.groupCount() > 0) {
                     (1..matcher.groupCount()).map { matcher.group(it) ?: "" }
@@ -80,8 +94,16 @@ class RegexParser : RuleParser {
                     emptyList()
                 }
             } else {
-                LOG.info("RegexParser: pattern '$pattern' did NOT match text '$text'")
+                // "No match" is a normal outcome (rule simply does not apply to this element),
+                // not a fault — keep it at debug so it never reaches idea.log by default.
+                LOG.debug("RegexParser: pattern '$pattern' did NOT match text '$text'")
                 null
+            }
+        }.onFailure { e ->
+            // Catastrophic backtracking (StackOverflowError) must not abort the whole export,
+            // but it must not be swallowed without a trace either.
+            if (shouldWarnOnce(pattern)) {
+                LOG.warn("RegexParser: pattern '$pattern' failed to evaluate and was skipped", e)
             }
         }.getOrNull()
     }
@@ -103,6 +125,17 @@ class RegexParser : RuleParser {
         return patternCache.getOrPut(pattern) {
             Pattern.compile(pattern, Pattern.DOTALL)
         }
+    }
+
+    /**
+     * Returns true the first time a given pattern is seen, false afterwards.
+     *
+     * Diagnostics for broken patterns must be emitted at most once per distinct pattern:
+     * a bad rule inside a hot export loop would otherwise produce one WARN per element and
+     * recreate the very log flood this class was just fixed for.
+     */
+    internal fun shouldWarnOnce(pattern: String): Boolean {
+        return warnedPatterns.putIfAbsent(pattern, true) == null
     }
 
     companion object : com.apimocktle.logging.IdeaLog {

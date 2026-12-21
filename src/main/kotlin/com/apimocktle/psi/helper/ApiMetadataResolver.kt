@@ -200,6 +200,21 @@ class ApiMetadataResolver(
         return engine.evaluate(RuleKeys.API_TAG, method)
     }
 
+    /**
+     * Resolves the class-level display name from annotations:
+     * `@Api(tags = "…")` (Swagger 2) or `@Tag(name = "…")` / `@Tags(...)` (Swagger 3).
+     *
+     * Returns the first non-blank tag, or null when the class declares none —
+     * the caller then falls back to the class name.
+     */
+    suspend fun resolveClassTag(psiClass: PsiClass): String? {
+        val raw = engine.evaluate(RuleKeys.CLASS_TAG, psiClass) ?: return null
+        // Array attributes come back as `[a, b]` (Kotlin list toString); strip
+        // the brackets and pick the first tag, matching the OpenIDEA plugin.
+        val cleaned = raw.trim().removePrefix("[").removeSuffix("]")
+        return cleaned.split(",", "\n").map { it.trim().trim('"') }.firstOrNull { it.isNotBlank() }
+    }
+
     suspend fun resolveApiStatus(method: PsiMethod): String? {
         return engine.evaluate(RuleKeys.API_STATUS, method)
     }

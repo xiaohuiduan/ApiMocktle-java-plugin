@@ -4,6 +4,7 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.apimocktle.exporter.yapi.model.YapiApiDoc
 import com.apimocktle.exporter.yapi.model.YapiCart
+import com.apimocktle.exporter.yapi.model.YapiCartList
 import com.apimocktle.exporter.yapi.model.YapiProjectInfo
 import com.apimocktle.exporter.yapi.model.YapiResponse
 import com.apimocktle.http.HttpClient
@@ -64,27 +65,47 @@ class DefaultYapiApiClient(
 
     // region Carts
 
-    override suspend fun listCarts(): YapiResponse<List<YapiCart>> {
+    override suspend fun listCarts(): YapiResponse<YapiCartList> {
         return withContext(Dispatchers.IO) {
             runCatching {
                 val url = "$serverUrl$GET_CAT_MENU?project_id=${enc(projectId)}&token=${enc(token)}"
                 val resp = httpClient.execute(HttpRequest(url = url, method = "GET"))
                 parseResponse(resp) { json ->
-                    json.getAsJsonArray("data")?.map { element ->
+                    val array = json.getAsJsonArray("data")
+                    val items = array?.map { element ->
                         val obj = element.asJsonObject
-                        YapiCart(id = obj.get("_id").asString, name = obj.get("name").asString)
+                        YapiCart(
+                            id = obj.get("_id").asString,
+                            name = obj.get("name").asString,
+                            parentId = parseParentId(obj)
+                        )
                     } ?: emptyList()
+                    // A nested-folder server returns `parentId` on every item
+                    // (null for roots); a plain YApi server returns none at all.
+                    val hierarchical = array?.any { element ->
+                        val obj = element.asJsonObject
+                        obj.has("parentId") || obj.has("parent_id")
+                    } ?: false
+                    YapiCartList(items = items, hierarchical = hierarchical)
                 }
             }.getOrElse { YapiResponse.failure(it.message ?: ApiMocktleBundle.message("error.unknown")) }
         }
     }
 
-    override suspend fun createCart(name: String, desc: String): YapiResponse<YapiCart> {
+    private fun parseParentId(obj: JsonObject): String? {
+        val parent = obj.get("parentId") ?: obj.get("parent_id") ?: return null
+        if (parent.isJsonNull) return null
+        return runCatching { parent.asString }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+    override suspend fun createCart(name: String, desc: String, parentId: String?): YapiResponse<YapiCart> {
         return withContext(Dispatchers.IO) {
             runCatching {
-                val body = GsonUtils.toJson(
-                    linkedMapOf("desc" to desc, "project_id" to projectId, "name" to name, "token" to token)
+                val payload = linkedMapOf<String, Any?>(
+                    "desc" to desc, "project_id" to projectId, "name" to name, "token" to token
                 )
+                if (!parentId.isNullOrEmpty()) payload["parent_id"] = parentId
+                val body = GsonUtils.toJson(payload)
                 val resp = httpClient.execute(
                     HttpRequest(
                         url = "$serverUrl$ADD_CAT",
@@ -95,21 +116,9 @@ class DefaultYapiApiClient(
                 )
                 parseResponse(resp) { json ->
                     val data = json.getAsJsonObject("data")
-                    YapiCart(id = data.get("_id").asString, name = data.get("name").asString)
+                    YapiCart(id = data.get("_id").asString, name = data.get("name").asString, parentId = parentId)
                 }
             }.getOrElse { YapiResponse.failure(it.message ?: ApiMocktleBundle.message("error.unknown")) }
-        }
-    }
-
-    override suspend fun findOrCreateCart(name: String, desc: String): YapiResponse<String> {
-        val cartsResult = listCarts()
-        val carts = cartsResult.getOrNull()
-            ?: return YapiResponse.failure(cartsResult.errorMessage() ?: ApiMocktleBundle.message("error.yapi.cartListFailed"))
-        val existing = carts.firstOrNull { it.name == name }
-        if (existing != null) return YapiResponse.success(existing.id)
-        return createCart(name, desc).let { result ->
-            result.getOrNull()?.let { YapiResponse.success(it.id) }
-                ?: YapiResponse.failure(result.errorMessage() ?: ApiMocktleBundle.message("error.yapi.createCartFailed", name))
         }
     }
 
@@ -168,13 +177,12 @@ class DefaultYapiApiClient(
 
     // region API upload
 
-    override suspend fun uploadApi(doc: YapiApiDoc, catId: String): YapiResponse<Unit> {
+    override suspend fun uploadApi(doc: YapiApiDoc, catId: String, existingId: String?): YapiResponse<Unit> {
         if (serverUrl.isBlank() || token.isBlank()) {
             return YapiResponse.failure(ApiMocktleBundle.message("error.yapi.serverOrTokenNotConfigured"))
         }
         return withContext(Dispatchers.IO) {
             runCatching {
-                val existingId = findExistingApi(catId, doc.path, doc.method)
                 val resp = httpClient.execute(
                     HttpRequest(
                         url = "$serverUrl$SAVE_API",

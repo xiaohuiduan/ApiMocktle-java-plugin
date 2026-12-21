@@ -82,6 +82,8 @@ class SwaggerConfigTest {
                 config["class.doc"]?.any { it.contains("@io.swagger.annotations.Api#value") } == true)
         assertTrue("class.doc should have Api#tags",
                 config["class.doc"]?.any { it.contains("@io.swagger.annotations.Api#tags") } == true)
+        assertTrue("class.tag should have Api#tags",
+                config["class.tag"]?.any { it.contains("@io.swagger.annotations.Api#tags") } == true)
         assertTrue("ignore should map to Api#hidden",
                 config["ignore"]?.contains("@io.swagger.annotations.Api#hidden") == true)
     }

@@ -5,6 +5,38 @@ All notable changes to the ApiMocktle plugin will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [3.3.0] - 2026-12-21
+
+### 新增（导出目录）
+- 导出到 ApiMocktle 时目录改为「模块 → 类 → 方法」嵌套：多模块工程一级用 Maven 模块名（artifactId / IDE 模块名），单模块工程用包派生的业务模块名；二级目录取类上 `@Api(tags = "…")` / `@Tag(name = "…")` 的显示名（无注解回退类名）；接口条目挂在类目录下
+- 旧版平铺分类（名称 = `xxxController`）里的接口在下次导出时按记录 id 迁移到新类目录（服务端显式带 id 的 save 允许改归属）；不支持 `parentId` 的旧服务端/标准 YApi 退回旧的平铺分类
+- `getCatMenu` 解析 `parentId`，`add_cat` 支持 `parent_id`；目录解析按（父目录 id，名称）匹配
+- API 仪表盘树同步改为「模块 → 类（`@Api(tags)` / `@Tag(name)` 显示名）→ 接口」分组；扫描阶段统一补全 Maven 模块与类级注解显示名，仪表盘与导出共用同一套分组规则
+- 清理旧导出流程遗留：删除无调用方的 `findOrCreateCart` 与旧的两参 `uploadApi` 及对应陈旧测试，模块解析逻辑统一到 `EndpointGroupingEnricher`
+
+### 修复（日志刷屏）
+- 热路径逐条追踪日志由 `INFO` 降级为 `DEBUG`，`src/main` 的 `LOG.info` 从 66 处降至 35 处
+- 涉及 `SpringMvcClassExporter`(9)、`FeignClassExporter`(8)、`EndpointBuilder`(4)、
+  `DefaultPsiClassHelper`(3)、`ApiScanner`(5)、`RegexParser`(1)、`ExtensionConfigSource`(1)
+- 消息含递归 `ObjectModel.toString()` 的 2 处日志加 `LOG.isDebugEnabled` 守卫，避免 debug 关闭时仍付出序列化代价
+- 统一 `ApiScanner` 中 `Enabled exporters` 的级别不一致（一处 info 一处 debug）
+- 保留符合规范的 `INFO`：扫描开始/完成、控制器类与端点计数、元素数超限告警
+
+### 修复（规则引擎）
+- `RegexParser` 不再静默吞掉非法正则：配置里写错的 pattern 以前会让规则**完全无声地失效**
+  （每次求值都返回 null，看起来像"规则不适用"而非"规则写错了"），现在会以 `WARN` 报出 pattern 与原因
+- 告警按 pattern 去重，**同一错误 pattern 只告警一次**，避免修复本身在热循环里造成新的日志刷屏
+- 顺带覆盖正则求值期异常（如灾难性回溯导致的 `StackOverflowError`）：跳过该规则并告警一次，不再无声丢失
+
+> 背景：实测一次导出/扫描曾产生 **37,733 行**插件日志，占 `idea.log` 的 **96.4%**。
+> `idea.log` 按 10MB 轮转，插件垃圾日志在约 30 分钟内吃光 12 个滚动位，
+> 导致用户排查 IDE 闪退时找不到任何崩溃上下文。降级后同类扫描的插件日志降至数十行量级。
+> 需要逐条追踪时，可在 `Help → Diagnostic Tools → Debug Log Settings` 添加 `#com.apimocktle` 临时开启。
+
+---
+
 ## [3.2.0] - 2026-11-20
 
 ### 新增（国际化）

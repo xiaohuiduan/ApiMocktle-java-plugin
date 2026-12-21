@@ -58,7 +58,7 @@ class ExtensionConfigSource(
                 .joinToString("\n") { it.content }
         }
 
-        LOG.info("Load extension config:\n $config\n")
+        LOG.debug("Load extension config:\n $config\n")
         if (config.isBlank()) return emptySequence()
         return configTextParser.parse(config, sourceId, null)
     }

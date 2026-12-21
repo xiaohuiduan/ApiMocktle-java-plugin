@@ -530,7 +530,8 @@ class ApiDashboardPanel(private val project: Project) : JPanel(BorderLayout()), 
 
     /**
      * Updates the tree model with the given endpoints.
-     * Organizes endpoints by module/folder and class hierarchy.
+     * Organizes endpoints as 模块 → 类（@Api(tags)/@Tag 显示名）→ 接口, the same
+     * grouping the nested YApi export uses.
      * Shows helpful tips if no endpoints are found.
      * 
      * @param endpoints The list of endpoints to display
@@ -548,34 +549,27 @@ class ApiDashboardPanel(private val project: Project) : JPanel(BorderLayout()), 
         }
         apiTree.emptyText.clear()
 
-        val groupedByModule: Map<String, List<ApiEndpoint>> = endpoints
-            .filter { !it.folder.isNullOrBlank() }
-            .groupBy { it.folder!! }
-        val noFolderEndpoints = endpoints.filter { it.folder.isNullOrBlank() }
-        val hasNoFolder = noFolderEndpoints.isNotEmpty()
-
-        val isSingleModule = groupedByModule.size + (if (hasNoFolder) 1 else 0) == 1
-
-        val root = if (isSingleModule) {
-            if (groupedByModule.isNotEmpty()) {
-                val moduleName = groupedByModule.keys.first()
-                val moduleEndpoints = groupedByModule.values.first()
-                buildModuleNode(moduleName, moduleEndpoints)
-            } else {
-                buildModuleNode(project.name, endpoints)
+        val groups = DashboardGrouping.group(endpoints)
+        LOG.info(
+            "Dashboard tree: " + groups.joinToString(" | ") { group ->
+                val module = group.module.ifBlank { "<no module>" }
+                "$module → " + group.classes.joinToString(", ") { "${it.label}(${it.endpoints.size})" }
             }
+        )
+        val root: DefaultMutableTreeNode = if (groups.size == 1 && groups[0].module.isNotBlank()) {
+            // Single module: the module itself is the root.
+            buildModuleNode(groups[0])
         } else {
-            val root = DefaultMutableTreeNode(NodeInfo("${project.name} (${endpoints.size})", null))
-            groupedByModule.keys.sorted().forEach { moduleName ->
-                val moduleEndpoints = groupedByModule[moduleName]!!
-                val moduleNode = buildModuleNode(moduleName, moduleEndpoints)
-                root.add(moduleNode)
+            DefaultMutableTreeNode(NodeInfo("${project.name} (${endpoints.size})", null)).apply {
+                for (group in groups) {
+                    if (group.module.isBlank()) {
+                        // No module information at all: keep the class level directly under the project.
+                        addClassNodes(this, group.classes)
+                    } else {
+                        add(buildModuleNode(group))
+                    }
+                }
             }
-            if (hasNoFolder) {
-                val noFolderNode = buildModuleNode(project.name, noFolderEndpoints)
-                root.add(noFolderNode)
-            }
-            root
         }
 
         treeModel.setRoot(root)
@@ -590,45 +584,33 @@ class ApiDashboardPanel(private val project: Project) : JPanel(BorderLayout()), 
     }
 
     /**
-     * Builds a tree node for a module/folder containing API endpoints.
-     * If the module contains multiple classes, creates class-level grouping.
-     * 
-     * @param moduleName The name of the module/folder
-     * @param endpoints The endpoints belonging to this module
+     * Builds a module node containing one class node per display name.
+     *
+     * @param group The module group produced by [DashboardGrouping]
      * @return The constructed tree node
      */
-    private fun buildModuleNode(moduleName: String, endpoints: List<ApiEndpoint>): DefaultMutableTreeNode {
-        val moduleNode = DefaultMutableTreeNode(NodeInfo("$moduleName (${endpoints.size})", null))
-
-        val groupedByClass = endpoints.groupBy { it.className ?: it.sourceClass?.qualifiedName ?: ApiMocktleBundle.message("dashboard.unknown") }
-        val singleClass = groupedByClass.size == 1
-
-        if (singleClass) {
-            // Single class in folder — put endpoints directly under the folder node
-            for (endpoint in endpoints.sortedBy { it.path }) {
-                moduleNode.add(DefaultMutableTreeNode(endpoint))
-            }
-        } else {
-            // Multiple classes share this folder — add class-level grouping
-            for ((_, classEndpoints) in groupedByClass.toSortedMap()) {
-                val firstEndpoint = classEndpoints.firstOrNull() ?: continue
-                val classTitle = firstEndpoint.folder?.takeIf { it.isNotBlank() }
-                    ?: firstEndpoint.className?.substringAfterLast('.')
-                    ?: firstEndpoint.sourceClass?.name
-                    ?: ApiMocktleBundle.message("dashboard.unknown")
-
-                val classNode =
-                    DefaultMutableTreeNode(NodeInfo("$classTitle (${classEndpoints.size})", firstEndpoint.sourceClass))
-
-                for (endpoint in classEndpoints.sortedBy { it.path }) {
-                    classNode.add(DefaultMutableTreeNode(endpoint))
-                }
-
-                moduleNode.add(classNode)
-            }
-        }
-
+    private fun buildModuleNode(group: DashboardGrouping.ModuleGroup): DefaultMutableTreeNode {
+        val moduleNode = DefaultMutableTreeNode(NodeInfo("${group.module} (${group.endpointCount})", null))
+        addClassNodes(moduleNode, group.classes)
         return moduleNode
+    }
+
+    /**
+     * Adds a class node for every class group under [parent]. The class level is
+     * always rendered — even when a module has a single class — so the tree reads
+     * 模块 → 类 → 接口 consistently.
+     */
+    private fun addClassNodes(parent: DefaultMutableTreeNode, classes: List<DashboardGrouping.ClassGroup>) {
+        for (classGroup in classes) {
+            val firstEndpoint = classGroup.endpoints.firstOrNull() ?: continue
+            val classNode = DefaultMutableTreeNode(
+                NodeInfo("${classGroup.label} (${classGroup.endpoints.size})", firstEndpoint.sourceClass)
+            )
+            for (endpoint in classGroup.endpoints) {
+                classNode.add(DefaultMutableTreeNode(endpoint))
+            }
+            parent.add(classNode)
+        }
     }
 
     /**
@@ -656,7 +638,9 @@ class ApiDashboardPanel(private val project: Project) : JPanel(BorderLayout()), 
                     endpoint.path.lowercase().contains(searchText) ||
                     endpoint.folder?.lowercase()?.contains(searchText) == true ||
                     endpoint.description?.lowercase()?.contains(searchText) == true ||
-                    endpoint.className?.lowercase()?.contains(searchText) == true
+                    endpoint.className?.lowercase()?.contains(searchText) == true ||
+                    endpoint.classTag?.lowercase()?.contains(searchText) == true ||
+                    endpoint.projectModule?.lowercase()?.contains(searchText) == true
         }
 
         if (filtered.isEmpty()) {

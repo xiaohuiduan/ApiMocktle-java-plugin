@@ -21,6 +21,8 @@ object RuleKeys {
     val API_STATUS          = RuleKey.string("api.status")
     val API_OPEN            = RuleKey.boolean("api.open")
     val FOLDER_NAME = RuleKey.string("folder.name")
+    /** Class-level annotation display name: `@Api(tags = "…")` / `@Tag(name = "…")`. */
+    val CLASS_TAG = RuleKey.string("class.tag", StringRuleMode.MERGE_DISTINCT)
     val IGNORE = RuleKey.boolean("ignore")
 
     // ── Method rules ──────────────────────────────────────────────

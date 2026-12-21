@@ -28,6 +28,7 @@ import com.apimocktle.exporter.feign.FeignClientRecognizer
 import com.apimocktle.exporter.model.ApiEndpoint
 import com.apimocktle.exporter.springmvc.SpringControllerRecognizer
 import com.apimocktle.exporter.springmvc.SpringMvcClassExporter
+import com.apimocktle.exporter.yapi.EndpointGroupingEnricher
 import com.apimocktle.ide.DumbModeHelper
 import com.apimocktle.ide.support.runWithProgress
 import com.apimocktle.logging.IdeaLog
@@ -122,10 +123,10 @@ class ApiScanner(private val project: Project) {
         classes: List<PsiClass>,
         indicator: ProgressIndicator? = null
     ): Sequence<ApiEndpoint> {
-        LOG.info("scanClasses called with ${classes.size} classes")
+        LOG.debug("scanClasses called with ${classes.size} classes")
         DumbModeHelper.waitForSmartMode(project)
 
-        LOG.info("Starting API scan for selected classes...")
+        LOG.debug("Starting API scan for selected classes...")
         val endpoints = if (indicator != null) {
             exportClassesSequence(classes, indicator)
         } else {
@@ -278,7 +279,7 @@ class ApiScanner(private val project: Project) {
             LOG.warn("No exporters enabled")
             return emptyList()
         }
-        LOG.info("Enabled exporters: ${exporters.map { it::class.simpleName }}")
+        LOG.debug("Enabled exporters: ${exporters.map { it::class.simpleName }}")
 
         indicator.isIndeterminate = false
         indicator.fraction = 0.0
@@ -309,11 +310,13 @@ class ApiScanner(private val project: Project) {
     ): List<ApiEndpoint> {
         val settings = SettingBinder.getInstance(project).read()
 
-        return if (settings.concurrentScanEnabled) {
+        val endpoints = if (settings.concurrentScanEnabled) {
             scanClassesConcurrently(psiClasses, exporters, console, indicator)
         } else {
             scanClassesSequentially(psiClasses, exporters, console, indicator)
         }
+        // Module + class display name for the dashboard tree and the nested export.
+        return EndpointGroupingEnricher.enrich(project, endpoints)
     }
 
     /**
@@ -345,7 +348,7 @@ class ApiScanner(private val project: Project) {
             }
             indicator?.text = className
             indicator?.fraction = index.toDouble() / total
-            LOG.info("search api from: $className")
+            LOG.debug("search api from: $className")
 
             val matchingFrameworks = recognizer.matchingFrameworks(psiClass)
             if (matchingFrameworks.isEmpty()) {
@@ -408,7 +411,7 @@ class ApiScanner(private val project: Project) {
                     val className = read { psiClass.qualifiedName ?: psiClass.name ?: ApiMocktleBundle.message("dashboard.unknown") }
                     indicator?.text = className
                     indicator?.fraction = index.toDouble() / total
-                    LOG.info("search api from: $className")
+                    LOG.debug("search api from: $className")
 
                     val matchingFrameworks = recognizer.matchingFrameworks(psiClass)
                     if (matchingFrameworks.isEmpty()) {

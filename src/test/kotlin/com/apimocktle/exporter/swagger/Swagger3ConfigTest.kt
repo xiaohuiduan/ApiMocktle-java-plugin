@@ -269,6 +269,13 @@ class Swagger3ConfigTest {
         assertNotNull("Should have Tags annotation mapping", tagsValues)
         assertTrue("Should use groovy collect",
                 tagsValues?.any { it.contains("collect") } == true)
+
+        val classTagValues = config["class.tag"]
+        assertNotNull("class.tag should have values", classTagValues)
+        assertTrue("class.tag should have Tag#name",
+                classTagValues?.any { it.contains("@io.swagger.v3.oas.annotations.tags.Tag#name") } == true)
+        val classTagsKey = "class.tag[@io.swagger.v3.oas.annotations.tags.Tags]"
+        assertNotNull("class.tag should have Tags annotation mapping", config[classTagsKey])
     }
 
     @Test

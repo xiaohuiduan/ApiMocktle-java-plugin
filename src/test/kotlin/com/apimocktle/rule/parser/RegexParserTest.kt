@@ -223,6 +223,64 @@ class RegexParserTest {
         assertNotSame("Should return different pattern for different input", pattern1, pattern2)
     }
 
+    // ── warn-once diagnostics (anti log-flood guarantee) ─────────────
+
+    @Test
+    fun testShouldWarnOnce_samePatternOnlyFirstTime() {
+        assertTrue("First sighting of a pattern must be reported", parser.shouldWarnOnce("[invalid"))
+        assertFalse("Repeat sighting must stay silent", parser.shouldWarnOnce("[invalid"))
+        assertFalse("Third sighting must stay silent", parser.shouldWarnOnce("[invalid"))
+    }
+
+    @Test
+    fun testShouldWarnOnce_distinctPatternsIndependent() {
+        assertTrue(parser.shouldWarnOnce("[invalid"))
+        assertTrue("A different broken pattern must still be reported", parser.shouldWarnOnce("(?<broken"))
+        assertFalse(parser.shouldWarnOnce("[invalid"))
+        assertFalse(parser.shouldWarnOnce("(?<broken"))
+    }
+
+    @Test
+    fun testParse_booleanKey_invalidRegex_warnsOnlyOnce() {
+        whenever(context.matchText).thenReturn("some text")
+        runBlocking {
+            val key = RuleKey.boolean("test.key")
+            repeat(50) {
+                assertEquals("Broken pattern must keep returning false", false, parser.parse("#regex:[invalid", context, key))
+            }
+        }
+        // 50 evaluations of the same broken pattern must collapse to exactly one WARN,
+        // otherwise the fix for log flooding would itself flood idea.log.
+        assertFalse("Warnings for this pattern are exhausted", parser.shouldWarnOnce("[invalid"))
+    }
+
+    @Test
+    fun testParse_stringKey_invalidRegex_warnsOnlyOnce() {
+        whenever(context.matchText).thenReturn("some text")
+        runBlocking {
+            val key = RuleKey.string("test.key")
+            repeat(50) {
+                assertEquals("Broken pattern must keep returning empty", "", parser.parse("#regex:[invalid", context, key))
+            }
+        }
+        assertFalse("Warnings for this pattern are exhausted", parser.shouldWarnOnce("[invalid"))
+    }
+
+    @Test
+    fun testParse_noMatch_doesNotConsumeWarnSlot() {
+        whenever(context.matchText).thenReturn("java.lang.String")
+        runBlocking {
+            val key = RuleKey.boolean("test.key")
+            // A non-matching (but valid) pattern is a normal outcome and must not be reported.
+            val result = parser.parse("#regex:reactor\\.core\\.publisher\\.Mono<(.*)>", context, key)
+            assertEquals("Valid pattern that simply does not match returns false", false, result)
+        }
+        assertTrue(
+            "Non-matching valid patterns must not consume the warn-once slot",
+            parser.shouldWarnOnce("reactor\\.core\\.publisher\\.Mono<(.*)>")
+        )
+    }
+
     // ── edge cases ───────────────────────────────────────────────────
 
     @Test
