@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.3.1] - 2026-12-22
+
+### 修复（嵌套目录标签）
+- Swagger 2 的 `@Api(value = "…")` / `@Api("…")`（默认 `value` 属性）也会作为类目录显示名；同时写 `tags` 与 `value` 时 `tags` 优先。默认/空 `tags` 数组经规则合并后的 `[]` 占位不再遮挡 `value`（此前会表现为目录名变成 `]` 或回退类名）
+- Swagger 3 的 `@Tags(...)` 容器（含单个 `@Tag` 与数组写法）在 `swagger3.config` 里此前因 Groovy 表达式写成无效的 `@it…` 而取不到标签，现已修复
+- 类标签支持从父类、接口（如注解在 API 接口上的 `@Tag`/`@Api`）及自定义组合注解（Meta-annotation）继承；控制器自身的标签优先
+- `UnifiedAnnotationHelper` 支持把嵌套注解归一化为属性映射（`@Tags` 内嵌 `@Tag` 的求值基础）
+
 ## [3.3.0] - 2026-12-21
 
 ### 新增（导出目录）

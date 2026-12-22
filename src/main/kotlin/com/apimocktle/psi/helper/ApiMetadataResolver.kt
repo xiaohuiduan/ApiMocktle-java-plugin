@@ -8,6 +8,7 @@ import com.apimocktle.exporter.model.ApiHeader
 import com.apimocktle.exporter.model.ApiParameter
 import com.apimocktle.exporter.model.ParameterType
 import com.apimocktle.exporter.model.PathSelector
+import com.apimocktle.core.threading.read
 import com.apimocktle.psi.type.JsonType
 import com.apimocktle.rule.RuleKeys
 import com.apimocktle.rule.engine.RuleEngine
@@ -204,15 +205,74 @@ class ApiMetadataResolver(
      * Resolves the class-level display name from annotations:
      * `@Api(tags = "…")` (Swagger 2) or `@Tag(name = "…")` / `@Tags(...)` (Swagger 3).
      *
+     * Also follows annotations declared on the class (meta-annotations) and on
+     * its superclasses / interfaces, so a controller that implements an
+     * annotated API interface or extends an annotated base controller still
+     * shows the tag the API author declared.
+     *
      * Returns the first non-blank tag, or null when the class declares none —
      * the caller then falls back to the class name.
      */
     suspend fun resolveClassTag(psiClass: PsiClass): String? {
-        val raw = engine.evaluate(RuleKeys.CLASS_TAG, psiClass) ?: return null
-        // Array attributes come back as `[a, b]` (Kotlin list toString); strip
-        // the brackets and pick the first tag, matching the OpenIDEA plugin.
-        val cleaned = raw.trim().removePrefix("[").removeSuffix("]")
-        return cleaned.split(",", "\n").map { it.trim().trim('"') }.firstOrNull { it.isNotBlank() }
+        return resolveClassTagFrom(psiClass, HashSet())
+    }
+
+    private suspend fun resolveClassTagFrom(psiClass: PsiClass, visited: MutableSet<String>): String? {
+        val key = read { psiClass.qualifiedName ?: psiClass.name } ?: return null
+        if (!visited.add(key)) return null
+
+        parseClassTag(engine.evaluate(RuleKeys.CLASS_TAG, psiClass))?.let { return it }
+
+        // Meta-annotations: a composed annotation (e.g. @AdminApi) carrying @Tag/@Api.
+        val annotations = read { psiClass.annotations.toList() }
+        for (annotation in annotations) {
+            val annotationClass = runCatching { annotation.resolveAnnotationType() }.getOrNull() ?: continue
+            resolveMetaClassTag(annotationClass, visited)?.let { return it }
+        }
+
+        // Inherited declarations: base controller classes and API interfaces.
+        val superTypes = read { psiClass.superTypes.mapNotNull { runCatching { it.resolve() }.getOrNull() } }
+        for (superType in superTypes) {
+            resolveClassTagFrom(superType, visited)?.let { return it }
+        }
+        return null
+    }
+
+    private suspend fun resolveMetaClassTag(annotationClass: PsiClass, visited: MutableSet<String>): String? {
+        val key = read { annotationClass.qualifiedName } ?: return null
+        if (!visited.add(key)) return null
+        // Standard framework annotations never carry an API tag themselves; skipping
+        // them keeps this fallback cheap for the (common) untagged controller.
+        if (isFrameworkAnnotation(key)) return null
+        parseClassTag(engine.evaluate(RuleKeys.CLASS_TAG, annotationClass))?.let { return it }
+        val nestedAnnotations = read { annotationClass.annotations.toList() }
+        for (annotation in nestedAnnotations) {
+            val nestedClass = runCatching { annotation.resolveAnnotationType() }.getOrNull() ?: continue
+            resolveMetaClassTag(nestedClass, visited)?.let { return it }
+        }
+        return null
+    }
+
+    private fun isFrameworkAnnotation(qualifiedName: String): Boolean =
+        qualifiedName.startsWith("java.") ||
+            qualifiedName.startsWith("javax.") ||
+            qualifiedName.startsWith("jakarta.") ||
+            qualifiedName.startsWith("kotlin.") ||
+            qualifiedName.startsWith("org.springframework.") ||
+            qualifiedName.startsWith("io.swagger.") ||
+            qualifiedName.startsWith("com.fasterxml.") ||
+            qualifiedName.startsWith("lombok.") ||
+            qualifiedName.startsWith("org.jetbrains.annotations.")
+
+    private fun parseClassTag(raw: String?): String? {
+        if (raw == null) return null
+        // Merge mode joins rule results with newlines; array attributes come
+        // back as `[a, b]` (List.toString()). An empty array prints `[]`, which
+        // must not shadow a later non-empty value such as @Api(value = "…").
+        return raw.lines()
+            .flatMap { line -> line.trim().removePrefix("[").removeSuffix("]").split(",") }
+            .map { it.trim().trim('"').trim() }
+            .firstOrNull { it.isNotBlank() }
     }
 
     suspend fun resolveApiStatus(method: PsiMethod): String? {

@@ -40,7 +40,7 @@ address and personal access token.
 - Parse API endpoints from **Java / Kotlin** source code
 - Authenticate with a **personal token** — no per-module configuration
 - Choose which endpoints to export in a preview dialog before uploading
-- Creates nested folders automatically: **module → class → method** (the first level is the Maven module name in multi-module projects and the package-derived feature module in single-module projects; the second level is the class display name from `@Api(tags = "…")` / `@Tag(name = "…")`, falling back to the class name; each method is an API entry under its class folder); interfaces in the old flat class-name folders are migrated on the next export, and old servers without nested folders fall back to flat categories
+- Creates nested folders automatically: **module → class → method** (the first level is the Maven module name in multi-module projects and the package-derived feature module in single-module projects; the second level is the class display name from `@Api(tags / value = "…")` / `@Tag(name = "…")` (also supported on an implemented API interface, base class or composed annotation), falling back to the class name; each method is an API entry under its class folder); interfaces in the old flat class-name folders are migrated on the next export, and old servers without nested folders fall back to flat categories
 - Detects duplicate endpoints and confirms updates
 - Four update modes: always update / never update / always ask / update only if changed
 - Progress is reported in a notification; the plugin never uploads silently
@@ -49,7 +49,7 @@ address and personal access token.
 
 A built-in tool window for browsing and inspecting APIs:
 
-- Browse endpoints as a tree grouped **module → class → method** (the same grouping as the nested export: Maven module / package-derived module, then the class display name from `@Api(tags = "…")` / `@Tag(name = "…")`, falling back to the class name)
+- Browse endpoints as a tree grouped **module → class → method** (the same grouping as the nested export: Maven module / package-derived module, then the class display name from `@Api(tags / value = "…")` / `@Tag(name = "…")` (also inherited from an API interface, base class or composed annotation), falling back to the class name)
 - Filter by path, name, or HTTP method
 - Inspect path params, query params, headers, form params, request body, and response body
 - Click an endpoint to jump to its source code

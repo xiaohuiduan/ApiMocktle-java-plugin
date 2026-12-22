@@ -45,12 +45,15 @@ class EndpointGroupingEnricherTest : ApiMocktleLightCodeInsightFixtureTestCase()
         orderController = classOf(loadFile("api/swagger3/OrderController.java"))
     }
 
-    private fun classOf(file: PsiFile): PsiClass =
-        PsiTreeUtil.getChildOfType(file, PsiClass::class.java) ?: error("no class in ${file.name}")
+    private fun classOf(file: PsiFile, name: String? = null): PsiClass =
+        PsiTreeUtil.findChildrenOfType(file, PsiClass::class.java)
+            .firstOrNull { name == null || it.name == name }
+            ?: error("no class ${name ?: ""} in ${file.name}")
 
     override fun createConfigReader() = TestConfigReader.fromRules(
         project,
         "class.tag" to "@io.swagger.annotations.Api#tags",
+        "class.tag" to "@io.swagger.annotations.Api#value",
         "class.tag" to "@io.swagger.v3.oas.annotations.tags.Tag#name"
     )
 
@@ -59,7 +62,35 @@ class EndpointGroupingEnricherTest : ApiMocktleLightCodeInsightFixtureTestCase()
         val extracted = listOf(productController, payCallbackController, orderController).flatMap { exporter.export(it) }
         assertTrue("fixture should produce endpoints", extracted.isNotEmpty())
 
-        val endpoints = EndpointGroupingEnricher.enrich(project, extracted)
+        val interfaceController = classOf(loadFile("com/itangcent/probe/OrderApiImpl.java", """
+            package com.itangcent.probe;
+            import org.springframework.web.bind.annotation.GetMapping;
+            import org.springframework.web.bind.annotation.RestController;
+            import io.swagger.v3.oas.annotations.tags.Tag;
+            @Tag(name = "订单接口")
+            interface OrderApi {}
+            @RestController
+            public class OrderApiImpl implements OrderApi {
+                @GetMapping("/iface/list")
+                public String list() { return "[]"; }
+            }
+        """.trimIndent()), "OrderApiImpl")
+        val valueTagController = classOf(loadFile("com/itangcent/probe/ApiValueController.java", """
+            package com.itangcent.probe;
+            import io.swagger.annotations.Api;
+            import org.springframework.web.bind.annotation.GetMapping;
+            import org.springframework.web.bind.annotation.RestController;
+            @Api(value = "旧版标签")
+            @RestController
+            public class ApiValueController {
+                @GetMapping("/legacy/list")
+                public String list() { return "[]"; }
+            }
+        """.trimIndent()))
+        val dynamic = listOf(interfaceController, valueTagController).flatMap { exporter.export(it) }
+        assertTrue("dynamic controllers should produce endpoints: ${dynamic.size}", dynamic.isNotEmpty())
+
+        val endpoints = EndpointGroupingEnricher.enrich(project, extracted + dynamic)
         val product = endpoints.filter { it.className == "com.itangcent.swagger.ProductController" }
         assertTrue("ProductController endpoints should exist", product.isNotEmpty())
         assertTrue("classTag should come from @Api(tags): ${product.map { it.classTag }}", product.all { it.classTag == "Product Management" })
@@ -81,6 +112,8 @@ class EndpointGroupingEnricherTest : ApiMocktleLightCodeInsightFixtureTestCase()
         assertTrue("Product Management class node expected in $classLabels", classLabels.contains("Product Management"))
         assertTrue("Order Management class node expected in $classLabels", classLabels.contains("Order Management"))
         assertTrue("微信支付回调V2 class node expected in $classLabels", classLabels.contains("微信支付回调V2"))
+        assertTrue("interface @Tag should name the class node: $classLabels", classLabels.contains("订单接口"))
+        assertTrue("@Api(value) should name the class node: $classLabels", classLabels.contains("旧版标签"))
         assertFalse("tagged controller must not fall back to its class name", classLabels.contains("ProductController"))
 
         // The resolver itself still yields the same display names (sanity check for the rule config).

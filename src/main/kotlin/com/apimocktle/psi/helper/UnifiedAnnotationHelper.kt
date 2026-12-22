@@ -98,6 +98,7 @@ class UnifiedAnnotationHelper : AnnotationHelper {
             is PsiLiteralExpression -> value.value
             is PsiClassObjectAccessExpression -> value.operand.type.canonicalText
             is PsiArrayInitializerMemberValue -> value.initializers.mapNotNull { normalizeValue(it, project) }
+            is PsiAnnotation -> normalizeAttributes(value, project)
             is PsiReferenceExpression -> {
                 val resolved = value.resolve()
                 when (resolved) {
